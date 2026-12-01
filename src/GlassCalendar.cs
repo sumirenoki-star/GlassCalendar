@@ -13,6 +13,7 @@ using System.Windows.Forms;
 
 public class Item { public string EndDate,EndTime; public bool? AllDay; public string Id, Date, Title, Time, Color = "emerald"; }
 public class Settings {
+  public List<Item> Occurrences = new List<Item>();
   public string AppleUser="",AppleSecret=""; public bool AppleChina; public List<CloudBook> Books=new List<CloudBook>(); public List<CloudEntry> CloudRows=new List<CloudEntry>();
   public int X = 60, Y = 84, WindowWidth = 0, WindowHeight = 0, Zoom = 100, Blur = 18;
   public double Opacity = 0.28;
@@ -52,7 +53,7 @@ public partial class CalendarWindow : Form {
 
     LoadDesktopWallpaperForGlass();
 
-    menu = new ContextMenuStrip(); InitCloud();
+    menu = new GlassMenu(DpiFactor); InitCloud();
     menu.Items.Add("新增日程...", null, (s, e) => OpenDayManager(selected));
     menu.Items.Add("导入 Outlook / iCloud (.ics)...", null, (s, e) => ShowImportDialog());
     menu.Items.Add("回到今天", null, (s, e) => { selected = DateTime.Today; month = new DateTime(selected.Year, selected.Month, 1); Invalidate(); });
@@ -62,10 +63,14 @@ public partial class CalendarWindow : Form {
     menu.Items.Add("退出桌面日历", null, (s, e) => Close());
     ContextMenuStrip = menu;
 
-    tray = new NotifyIcon { Icon = SystemIcons.Application, Text = "极简毛玻璃桌面日历", Visible = true, ContextMenuStrip = menu };
+    Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+    var traySize = SystemInformation.SmallIconSize;
+    var trayIconStream = typeof(CalendarWindow).Assembly.GetManifestResourceStream("GlassCalendar.ico");
+    Icon trayIcon = trayIconStream == null ? Icon : new Icon(trayIconStream, traySize);
+    tray = new NotifyIcon { Icon = trayIcon, Text = "极简毛玻璃桌面日历", Visible = true, ContextMenuStrip = menu };
     tray.DoubleClick += (s, e) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
     Deactivate += (s, e) => { if (OwnedForms.Length == 0) PinToDesktopBottom(); };
-    FormClosing += (s, e) => { Save(); tray.Visible = false; tray.Dispose(); };
+    FormClosing += (s, e) => { Save(); tray.Visible = false; tray.Dispose(); if(trayIconStream != null){trayIcon.Dispose(); trayIconStream.Dispose();} };
     LocationChanged += (s, e) => {
       if (ready && WindowState == FormWindowState.Normal) {
         settings.X = Left; settings.Y = Top;
@@ -91,6 +96,7 @@ public partial class CalendarWindow : Form {
 
   string DataPath { get { return Path.Combine(folder, "calendar.json"); } }
   void Save() {
+    ordered=null;
     try {
       var tmp = DataPath + ".tmp";
       File.WriteAllText(tmp, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(settings), Encoding.UTF8);
@@ -115,6 +121,7 @@ public partial class CalendarWindow : Form {
     if (todayButton.Contains(p))      { selected = DateTime.Today; month = new DateTime(selected.Year, selected.Month, 1); Invalidate(); return; }
     if (nextButton.Contains(p))       { month = month.AddMonths(1); Invalidate(); return; }
     if (addButton.Contains(p))        { OpenDayManager(selected); return; }
+    if (syncButton.Contains(p)) { if (settings.Books.Count == 0) SetupApple(); else SyncApple(true); return; }
     if (appearanceButton.Contains(p)) { ShowAppearance(); return; }
 
     int cell = CellAt(p);
@@ -134,16 +141,16 @@ public partial class CalendarWindow : Form {
     }
     var p = e.Location;
     int cell = CellAt(p);
-    bool hp = previousButton.Contains(p), ht = todayButton.Contains(p), hn = nextButton.Contains(p), ha = addButton.Contains(p), hap = appearanceButton.Contains(p), hGrip = !settings.Locked && resizeGripRect.Contains(p);
-    Cursor = hGrip ? Cursors.SizeNWSE : (cell >= 0 || hp || ht || hn || ha || hap) ? Cursors.Hand : Cursors.Default;
-    if (cell != hoverCell || hp != hoverPrev || ht != hoverToday || hn != hoverNext || ha != hoverAdd || hap != hoverAppearance) {
-      hoverCell = cell; hoverPrev = hp; hoverToday = ht; hoverNext = hn; hoverAdd = ha; hoverAppearance = hap;
+    bool hs = syncButton.Contains(p), hp = previousButton.Contains(p), ht = todayButton.Contains(p), hn = nextButton.Contains(p), ha = addButton.Contains(p), hap = appearanceButton.Contains(p), hGrip = !settings.Locked && resizeGripRect.Contains(p);
+    Cursor = hGrip ? Cursors.SizeNWSE : (cell >= 0 || hp || ht || hn || ha || hap || hs) ? Cursors.Hand : Cursors.Default;
+    if (cell != hoverCell || hp != hoverPrev || ht != hoverToday || hn != hoverNext || ha != hoverAdd || hap != hoverAppearance || hs != hoverSync) {
+      hoverCell = cell; hoverPrev = hp; hoverToday = ht; hoverNext = hn; hoverAdd = ha; hoverAppearance = hap; hoverSync = hs;
       Invalidate();
     }
   }
 
   protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (isResizing) { isResizing = false; Capture = false; Save(); } }
-  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hoverCell = -1; hoverPrev = hoverToday = hoverNext = hoverAdd = hoverAppearance = false; Invalidate(); }
+  protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hoverCell = -1; hoverPrev = hoverToday = hoverNext = hoverAdd = hoverAppearance = hoverSync = false; Invalidate(); }
 
   void ShowImportDialog() {
     float dpi = DpiFactor;
@@ -254,4 +261,10 @@ public partial class CalendarWindow : Form {
     }
   }
 }
+
+
+
+
+
+
 

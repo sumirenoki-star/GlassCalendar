@@ -6,12 +6,71 @@ using System.Linq;
 using System.Windows.Forms;
 
 public partial class CalendarWindow {
+  static readonly System.Globalization.ChineseLunisolarCalendar lunarCalendar=new System.Globalization.ChineseLunisolarCalendar();
+  static string LunarLabel(DateTime date){
+    if(date<lunarCalendar.MinSupportedDateTime||date>lunarCalendar.MaxSupportedDateTime)return "";
+    int day=lunarCalendar.GetDayOfMonth(date);
+    if(day==1){
+      int m=lunarCalendar.GetMonth(date), leap=lunarCalendar.GetLeapMonth(lunarCalendar.GetYear(date));
+      return (m==leap?"闰":"")+"正二三四五六七八九十冬腊"[m-1-(leap>0&&m>=leap?1:0)]+"月";
+    }
+    if(day==10)return "初十";if(day==20)return "二十";if(day==30)return "三十";
+    return (day<10?"初":day<20?"十":"廿")+"一二三四五六七八九"[day%10-1];
+  }
+
+  sealed class BarEvent { public Item Item; public DateTime Start,End; }
+  System.Collections.Generic.List<BarEvent> ordered;
+  DateTime cachedMonth;
+  void DrawWeekBars(Graphics g,float s,bool light,Color secondary){
+    if(ordered==null || cachedMonth!=month){
+    cachedMonth=month;
+    ordered=settings.Events.Concat(settings.Occurrences)
+      .Select(item=>new BarEvent {Item=item,Start=EventRange.Start(item),End=EventRange.End(item)})
+      .Where(ev=>ev.Start!=DateTime.MinValue && ev.End>=First && ev.Start<First.AddDays(42))
+      .OrderBy(ev=>ev.Start).ThenByDescending(ev=>ev.End).ThenBy(ev=>ev.Item.Title).ToList();
+    }
+    for(int week=0;week<6;week++){
+      int firstCell=week*7;
+      var start=First.AddDays(firstCell);
+      var bounds=cellRects[firstCell];
+      float top=bounds.Top+21*s, pitch=15*s;
+      int capacity=Math.Max(0,(int)((bounds.Bottom-top)/pitch));
+      var nextLane=new int[7];
+      var totals=new int[7];
+      foreach(var ev in ordered){
+        if(ev.Start.Date>=start.AddDays(7))break;
+        var last=ev.End.Date;
+        if(!EventRange.IsAllDay(ev.Item)&&ev.End.TimeOfDay==TimeSpan.Zero)last=last.AddDays(-1);
+        int left=Math.Max(0,(ev.Start.Date-start).Days),right=Math.Min(6,(last-start).Days);
+        if(right<left)continue;
+        int lane=0;
+        for(int d=left;d<=right;d++)lane=Math.Max(lane,nextLane[d]);
+        for(int d=left;d<=right;d++){
+          nextLane[d]=lane+1;
+          totals[d]++;
+        }
+        if(lane>=capacity)continue;
+        var first=cellRects[firstCell+left];var end=cellRects[firstCell+right];
+        var bar=new RectangleF(first.Left+2*s,top+lane*pitch,end.Right-first.Left-4*s,13*s);
+        var tint=ItemColor(ev.Item);
+        Pill(g,bar,4*s,Color.FromArgb(light?74:125,tint),Color.Transparent);
+        DrawCrispText(g,ev.Item.Title,"Microsoft YaHei UI",9*s,FontStyle.Regular,light?Color.FromArgb(31,42,49):Color.White,
+          new RectangleF(bar.X+3*s,bar.Y,Math.Max(1,bar.Width-6*s),bar.Height));
+      }
+      for(int d=0;d<7;d++)if(totals[d]>0){
+        var cell=cellRects[firstCell+d];
+        var badge=new RectangleF(cell.Right-17*s,cell.Top+2*s,16*s,14*s);
+        Pill(g,badge,4*s,Color.FromArgb(38,Color.White),Color.Transparent);
+        DrawCrispText(g,totals[d].ToString(),"Segoe UI",8*s,FontStyle.Regular,secondary,badge,true);
+      }
+    }
+  }
   RectangleF previousButton, todayButton, nextButton, addButton;
-  RectangleF appearanceButton, resizeGripRect;
+  RectangleF syncButton, appearanceButton, resizeGripRect;
   RectangleF[] cellRects = new RectangleF[42];
 
   int hoverCell = -1;
-  bool hoverPrev, hoverToday, hoverNext, hoverAdd, hoverAppearance;
+  bool hoverPrev, hoverToday, hoverNext, hoverAdd, hoverAppearance, hoverSync;
   readonly ToolTip dayTip = new ToolTip { InitialDelay = 250, ReshowDelay = 150, AutoPopDelay = 15000 };
 
   static GraphicsPath Rounded(RectangleF r, float radius) {
@@ -81,6 +140,7 @@ public partial class CalendarWindow {
 
     float fBtnH = footerH - 8f * s;
     float fBtnY = H - footerH + 4f * s;
+    syncButton = new RectangleF(14f * s, fBtnY, 86f * s, fBtnH);
     appearanceButton = new RectangleF(W - 14f * s - 44f * s, fBtnY, 44f * s, fBtnH);
     resizeGripRect   = new RectangleF(W - 22f * s, H - 22f * s, 22f * s, 22f * s);
   }
@@ -168,11 +228,6 @@ public partial class CalendarWindow {
       bool today = d.Date == DateTime.Today;
       bool sel = d.Date == selected.Date;
 
-      var events = settings.Events
-        .Where(it => EventRange.Occurs(it,d))
-        .OrderBy(it => String.IsNullOrEmpty(it.Time) ? "00:00" : it.Time)
-        .ToList();
-
       // 网页版 bg-white/[0.03] 对应 Alpha = 8，极其通透，不遮挡背后毛玻璃色彩
       Color cellFill = Color.FromArgb(i == hoverCell ? 26 : (active ? 8 : 3), light ? Color.Black : Color.White);
       Color cellBorder = Color.Transparent;
@@ -182,58 +237,19 @@ public partial class CalendarWindow {
         cellFill = Color.FromArgb(28, 56, 189, 248);
         cellBorder = Color.FromArgb(110, 56, 189, 248);
       }
-      if (today) {
-        // 复刻网页版 ring-1 ring-sky-400 bg-sky-500/20
-        cellFill = Color.FromArgb(50, 14, 165, 233);
-        cellBorder = Color.FromArgb(230, 56, 189, 248);
-        borderW = 1.2f * s;
-      }
-
       Pill(g, r, 10f * s, cellFill, cellBorder, borderW);
-
-      // 非本月日期 opacity-35 (Alpha = 90)
-      Color numColor = today ? (light ? Color.FromArgb(3, 105, 161) : Color.FromArgb(125, 211, 252))
-                     : active ? fg : Color.FromArgb(90, fg);
-      DrawCrispText(g, d.Day.ToString(), "Segoe UI", 12f * s, today ? FontStyle.Bold : FontStyle.Regular, numColor,
-        new RectangleF(r.X + 6f * s, r.Y + 4f * s, 30f * s, 16f * s));
-
-      if (events.Count > 0) {
-        var badgeRect = new RectangleF(r.Right - 18f * s, r.Y + 4f * s, 14f * s, 13f * s);
-        Pill(g, badgeRect, 3.5f * s, Color.FromArgb(38, Color.White), Color.Transparent);
-        DrawCrispText(g, events.Count.ToString(), "Segoe UI", 9f * s, FontStyle.Regular, secondary, badgeRect, true);
-      }
-
-      int maxShow = r.Height >= 56f * s ? Math.Min(2, events.Count) : Math.Min(1, events.Count);
-      for (int j = 0; j < maxShow; j++) {
-        var item = events[j];
-        var baseColor = ItemColor(item);
-        float chipH = 14f * s;
-        var chip = new RectangleF(r.X + 4f * s, r.Y + 21f * s + j * (chipH + 2f * s), r.Width - 8f * s, chipH);
-        // 复刻网页版 bg-emerald-500/30 border-emerald-400/50
-        Pill(g, chip, 3.5f * s, Color.FromArgb(76, baseColor), Color.FromArgb(128, baseColor));
-
-        string prefix = EventRange.Label(item) + " ";
-        DrawCrispText(g, prefix + item.Title, "Microsoft YaHei UI", 9.5f * s, FontStyle.Regular, Color.FromArgb(240, 253, 244),
-          new RectangleF(chip.X + 3.5f * s, chip.Y, chip.Width - 5f * s, chip.Height));
-      }
-
-      if (events.Count > maxShow) {
-        DrawCrispText(g, "+" + (events.Count - maxShow) + " 项", "Microsoft YaHei UI", 8.5f * s, FontStyle.Regular, secondary,
-          new RectangleF(r.X + 5f * s, r.Bottom - 11f * s, r.Width - 8f * s, 10f * s));
-      }
+      var number = new RectangleF(r.X+3*s,r.Y+s,19*s,19*s);
+      if(today)using(var brush=new SolidBrush(Color.FromArgb(229,74,76)))g.FillEllipse(brush,number);
+      var ink=active?(i%7>=5?secondary:fg):Color.FromArgb(95,fg);
+      DrawCrispText(g,d.Day.ToString(),"Segoe UI",11*s,FontStyle.Bold,today?Color.White:ink,number,true);
+      var lunar= LunarLabel(d);
+      if(r.Width>46*s)DrawCrispText(g,lunar,"Microsoft YaHei UI",8*s,FontStyle.Regular,secondary,new RectangleF(number.Right,r.Y+s,r.Right-number.Right,19*s));
     }
-
+    DrawWeekBars(g,s,light,secondary);
     // 4. 底部栏（完全对齐下方网页版：绿点 + 提示语 + 尺寸显示 + 设置按钮）
     float footY = H - footerH;
-    using (var b = new SolidBrush(Color.FromArgb(52, 211, 153))) {
-      g.FillEllipse(b, 14f * s, footY + (footerH - 7f * s) / 2f, 7f * s, 7f * s);
-    }
-
-    string statusLine = !String.IsNullOrEmpty(statusMessage)
-      ? statusMessage
-      : "本地日历 · 未连接 iCloud";
-    DrawCrispText(g, statusLine, "Microsoft YaHei UI", 10f * s, FontStyle.Regular, secondary,
-      new RectangleF(26f * s, footY, appearanceButton.X - 105f * s, footerH));
+    Pill(g, syncButton, 5f * s, Color.FromArgb(hoverSync ? 42 : 20, light ? Color.Black : Color.White), Color.Transparent);
+    DrawCrispText(g, "同步 iCloud", "Microsoft YaHei UI", 10f * s, FontStyle.Regular, fg, syncButton, true);
 
     DrawCrispText(g, ClientSize.Width + " × " + ClientSize.Height, "Consolas", 9.5f * s, FontStyle.Regular, Color.FromArgb(140, secondary),
       new RectangleF(appearanceButton.X - 80f * s, footY, 74f * s, footerH), false, true);
@@ -244,3 +260,6 @@ public partial class CalendarWindow {
     // 注意：此处彻底移除了之前导致四周出现突兀亮框的 DrawPath 外边框画笔！
   }
 }
+
+
+

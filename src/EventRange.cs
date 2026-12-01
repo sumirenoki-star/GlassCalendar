@@ -24,6 +24,7 @@ public partial class DayManagerForm {
  void ResetRange(){StartDate.Value=DateTime.ParseExact(date,"yyyy-MM-dd",CultureInfo.InvariantCulture);EndDate.Value=StartDate.Value;TimeField.Input.Text="09:30";EndTimeField.Input.Text="10:30";SetAllDay(false);}
  void LoadRange(Item item){var start=EventRange.Start(item);var end=EventRange.End(item);StartDate.Value=start;EndDate.Value=end;TimeField.Input.Text=EventRange.IsAllDay(item)?"09:30":start.ToString("HH:mm");EndTimeField.Input.Text=EventRange.IsAllDay(item)?"10:30":end.ToString("HH:mm");SetAllDay(EventRange.IsAllDay(item));}
  public bool Commit(){
+  if(editing!=null && occurrences.Contains(editing)){validation="请在 iCloud 中修改周期日程";Invalidate();return false;}
   if(editing!=null && editing.Color!=color && editing.Color.StartsWith("https://")){validation="云端日程暂不支持跨日历移动";Invalidate();return false;}
   string title=TitleField.Input.Text.Trim();if(title.Length==0){validation="请填写日程标题";Invalidate();return false;}
   DateTime start=StartDate.Value.Date,end=EndDate.Value.Date,st,et;
@@ -32,5 +33,6 @@ public partial class DayManagerForm {
   if(editing==null){editing=new Item{Id=Guid.NewGuid().ToString()};events.Add(editing);}editing.Title=title;editing.Date=start.ToString("yyyy-MM-dd");editing.Time=allDay?"":start.ToString("HH:mm");editing.EndDate=end.ToString("yyyy-MM-dd");editing.EndTime=allDay?"":end.ToString("HH:mm");editing.AllDay=allDay;editing.Color=color;persist();RefreshAgenda();ResetEditor();return true;
  }
 }
+
 
 

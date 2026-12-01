@@ -40,6 +40,19 @@ public class WebSettingsForm : Form {
  protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;using(var p=Round(new RectangleF(1,1,Width-3,Height-3),22*ScaleFactor))using(var pen=new Pen(Color.FromArgb(83,103,115),1.3f*ScaleFactor))e.Graphics.DrawPath(pen,p);using(var path=Round(Box(18,18,328,40),19*ScaleFactor)){using(var b=new SolidBrush(Color.FromArgb(44,61,73)))e.Graphics.FillPath(b,path);using(var p=new Pen(Color.FromArgb(65,83,96),ScaleFactor))e.Graphics.DrawPath(p,path);}DrawLabel(e.Graphics,"窗口尺寸",Font,Color.FromArgb(177,191,202),Box(25,18,86,40));DrawLabel(e.Graphics,"拖动空白处移动 · 设置自动保存",Font,Color.FromArgb(133,155,169),Box(18,166,395,23));}
 }
 public partial class CalendarWindow {
+ static void WriteStartupShortcut(string path,string executable){
+  var shellType=Type.GetTypeFromProgID("WScript.Shell",true);
+  dynamic shell=Activator.CreateInstance(shellType);
+  try{
+   dynamic link=shell.CreateShortcut(path);
+   try{
+    link.TargetPath=executable;
+    link.WorkingDirectory=System.IO.Path.GetDirectoryName(executable);
+    link.IconLocation=executable+",0";
+    link.Save();
+   }finally{System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link);}
+  }finally{System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);}
+ }
  WebSettingsForm BuildWebSettings(float scale){
   var f=new WebSettingsForm(scale);var refresh=new Timer{Interval=65};refresh.Tick+=(s,e)=>{refresh.Stop();ApplyAppearance();};
   Action changed=()=>{refresh.Stop();refresh.Start();};
@@ -52,8 +65,26 @@ public partial class CalendarWindow {
   var theme=button(settings.Light?"☀ 浅色玻璃":"☾ 深色玻璃",f.Box(18,122,132,34),Color.FromArgb(50,67,80),Color.FromArgb(234,241,247));theme.Click+=(s,e)=>{settings.Light=!settings.Light;theme.Text=settings.Light?"☀ 浅色玻璃":"☾ 深色玻璃";changed();};
   var import=button("↓ 导入 ICS 文件",f.Box(160,122,160,34),Color.FromArgb(28,73,86),Color.FromArgb(116,212,250));import.Click+=(s,e)=>ShowImportDialog();
   var locked=button(settings.Locked?"已锁定 · 解锁":"锁定挂件",f.Box(330,122,140,34),Color.FromArgb(78,69,43),Color.FromArgb(247,208,80));locked.Click+=(s,e)=>{settings.Locked=!settings.Locked;locked.Text=settings.Locked?"已锁定 · 解锁":"锁定挂件";Invalidate();};
+  var startup=button("",f.Box(420,164,162,28),Color.FromArgb(44,61,73),Color.FromArgb(116,212,250));
+  string startupFolder=Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+  string shortcut=System.IO.Path.Combine(startupFolder,"GlassCalendar.lnk");
+  Action updateStartup=()=>{
+   startup.Selected=System.IO.File.Exists(shortcut);
+   startup.Text=startup.Selected?"开机自启 · 已开启":"开机自启 · 已关闭";
+   startup.AccessibleName=startup.Text;
+   startup.Invalidate();
+  };
+  updateStartup();
+  startup.Click+=(sender,args)=>{
+   try{
+    if(startup.Selected)System.IO.File.Delete(shortcut);
+    else WriteStartupShortcut(shortcut,Application.ExecutablePath);
+   }catch(Exception error){MessageBox.Show(f,error.GetBaseException().Message,"开机自启设置失败");}
+   updateStartup();
+  };
   var done=button("完成",f.Box(480,122,102,34),Color.FromArgb(29,76,65),Color.FromArgb(133,229,194));done.Click+=(s,e)=>f.Close();f.AcceptButton=done;
   f.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){ReleaseCapture();SendMessage(f.Handle,0xA1,new IntPtr(2),IntPtr.Zero);}};
   f.FormClosed+=(s,e)=>{refresh.Stop();refresh.Dispose();ApplyAppearance();Save();appearance=null;};return f;
  }
 }
+
